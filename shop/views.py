@@ -1,4 +1,3 @@
-# shop/views.py
 import yaml
 from yaml import YAMLError
 
@@ -25,7 +24,7 @@ class ProductListView(generics.ListAPIView):
       - price_min, price_max
       - ordering=price|quantity|price_rrc
 
-    Важно: отдаём ProductInfo, т.к. цена/остаток зависят от конкретного магазина.
+    Отдаём ProductInfo, т.к. цена/остаток зависят от конкретного магазина.
     """
     queryset = (
         ProductInfo.objects
@@ -41,10 +40,6 @@ class ProductListView(generics.ListAPIView):
 
     def get_queryset(self):
         qs = super().get_queryset()
-
-        # ✅ Показываем только доступные позиции:
-        # - магазин принимает заказы
-        # - остаток > 0
         qs = qs.filter(shop__is_active=True, quantity__gt=0)
 
         supplier = self.request.query_params.get("supplier")
@@ -93,7 +88,6 @@ class ShopStatePayloadSerializer(serializers.Serializer):
 class ShopStateView(APIView):
     """
     POST /api/shop/state  {"is_active": true/false}
-
     Поставщик включает/выключает приём заказов.
     """
     permission_classes = [SupplierOnly]
@@ -102,7 +96,6 @@ class ShopStateView(APIView):
         payload = ShopStatePayloadSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
 
-        # На всякий случай создаём магазин, если поставщик ещё не загружал прайс
         shop, _ = Shop.objects.get_or_create(
             user=request.user,
             defaults={"name": request.user.email},
@@ -119,8 +112,6 @@ class ShopUpdateView(APIView):
 
     Поставщик загружает YAML (multipart/form-data, поле "file").
     Импортируем без сохранения на диск.
-
-    ✅ Возвращаем статистику: сколько товаров/позиций/характеристик загружено.
     """
     permission_classes = [SupplierOnly]
     parser_classes = [MultiPartParser]

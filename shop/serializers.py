@@ -3,7 +3,9 @@ from .models import ProductInfo, ProductParameter, Shop
 
 
 class ProductParameterSerializer(serializers.ModelSerializer):
-    """Сериализатор одной характеристики товара."""
+    """
+    Сериализатор одной характеристики товара
+    """
     name = serializers.CharField(source="parameter.name")
 
     class Meta:
@@ -13,13 +15,7 @@ class ProductParameterSerializer(serializers.ModelSerializer):
 
 class ProductInfoSerializer(serializers.ModelSerializer):
     """
-    Сериализатор для выдачи товаров в каталоге.
-
-    Отдаём:
-    - наименование/описание (из Product)
-    - поставщик (Shop)
-    - характеристики (из ProductParameter)
-    - цена/количество (из ProductInfo)
+    Сериализатор для выдачи товаров в каталоге
     """
     product_name = serializers.CharField(source="product.name")
     product_description = serializers.CharField(source="product.description")
@@ -36,7 +32,7 @@ class ProductInfoSerializer(serializers.ModelSerializer):
             "product_description",
             "category",
             "supplier",
-            "name",           # model/артикул
+            "name",
             "price",
             "price_rrc",
             "quantity",
@@ -45,7 +41,9 @@ class ProductInfoSerializer(serializers.ModelSerializer):
 
 
 class ShopSerializer(serializers.ModelSerializer):
-    """Короткий сериализатор магазина (для /state)."""
+    """
+    Короткий сериализатор магазина
+    """
 
     class Meta:
         model = Shop

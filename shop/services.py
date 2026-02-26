@@ -1,4 +1,3 @@
-# shop/services.py
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
@@ -12,7 +11,7 @@ from .models import Shop, Category, Product, ProductInfo, Parameter, ProductPara
 def validate_yaml_payload(data: object) -> dict:
     """
     Валидация структуры YAML.
-    Если структура неверная — выбрасываем ValueError с понятным текстом.
+    Если структура неверная — выбрасываем ValueError с текстом.
     """
     if not isinstance(data, dict):
         raise ValueError("YAML должен содержать объект (словарь) верхнего уровня")
@@ -55,8 +54,7 @@ def _to_int(value: Any, default: int = 0) -> int:
 
 def _to_decimal(value: Any, default: Decimal = Decimal("0")) -> Decimal:
     """
-    Аккуратно приводим price/price_rrc к Decimal.
-    Работает и для int/float/str.
+    Приводим price/price_rrc к Decimal.
     """
     if value is None or value == "":
         return default
@@ -73,14 +71,7 @@ def import_from_yaml_data(
     with_stats: bool = False
 ) -> Union[Shop, Tuple[Shop, Dict[str, Any]]]:
     """
-    Импорт прайса из dict (используется API-роутом /api/shop/update и командой import_yaml).
-
-    Ключевое исправление:
-    ✅ НЕ удаляем ProductInfo магазина (иначе можно снести позиции в уже оформленных заказах).
-    Вместо этого:
-      - обновляем существующие позиции (update),
-      - создаём отсутствующие (create),
-      - позиции, которых больше нет в YAML, помечаем как недоступные: quantity=0.
+    Импорт прайса из dict
     """
     data = validate_yaml_payload(data)
 
@@ -117,7 +108,6 @@ def import_from_yaml_data(
         if not cname:
             continue
 
-        # Чтобы не падать, даже если в БД внезапно появились дубликаты
         category = Category.objects.filter(name=cname).first()
         if not category:
             category = Category.objects.create(name=cname)
@@ -169,17 +159,17 @@ def import_from_yaml_data(
         price_rrc = _to_decimal(g.get("price_rrc"), default=price)
         qty = _to_int(g.get("quantity"), default=0)
 
-        # Ищем существующие ProductInfo (бывает, что в базе могли появиться дубликаты)
+        # Ищем существующие ProductInfo
         info_qs = ProductInfo.objects.filter(product=product, shop=shop, name=info_name).order_by("id")
         if info_qs.exists():
-            # обновляем ВСЕ совпадения, чтобы старые id в заказах тоже показывали актуальные данные
+            # обновляем совпадения, чтобы старые id в заказах тоже показывали актуальные данные
             updated = info_qs.update(price=price, price_rrc=price_rrc, quantity=qty)
             stats["product_infos_updated"] += updated
 
             ids = list(info_qs.values_list("id", flat=True))
             seen_info_ids.extend(ids)
 
-            # Обновляем параметры хотя бы для первой записи (и синхронизируем дубликаты тоже)
+            # Обновляем параметры хотя бы для первой записи
             params = g.get("parameters", {}) or {}
             for info_id in ids:
                 ProductParameter.objects.filter(product_info_id=info_id).delete()
@@ -213,7 +203,7 @@ def import_from_yaml_data(
                 )
                 stats["parameters_written"] += 1
 
-    # Позиции, которых больше нет в YAML -> quantity=0 (не удаляем!)
+    # Позиции, которых больше нет в YAML -> quantity=0
     disabled = (
         ProductInfo.objects
         .filter(shop=shop)

@@ -1,5 +1,3 @@
-from django.conf import settings
-from django.core.mail import send_mail
 from django.db import transaction
 
 from rest_framework import permissions, generics
@@ -10,6 +8,7 @@ from shop.models import ProductInfo
 from users.models import Contact
 from .models import Order, OrderItem
 from .serializers import OrderSerializer
+from .tasks import send_order_emails
 
 
 class IsBuyer(permissions.BasePermission):
@@ -38,7 +37,6 @@ def get_or_create_basket(user) -> Order:
 class BasketView(APIView):
     """
     Корзина клиента.
-
     GET  /api/orders/basket/  - получить текущую корзину
     POST /api/orders/basket/  - добавить товар { "product_info": id, "quantity": N }
     """
@@ -137,42 +135,8 @@ class OrderConfirmView(APIView):
         basket.save(update_fields=["contact", "status"])
 
         # Формируем тело письма: список позиций заказа
-        lines = []
-        for it in basket.items.select_related("product_info__product", "product_info__shop"):
-            lines.append(
-                f"- {it.product_info.product.name} | {it.product_info.shop.name} | "
-                f"{it.quantity} x {it.product_info.price} = {it.total}"
-            )
-        body = (
-            f"Заказ #{basket.id}\n"
-            f"Сумма: {basket.total_sum}\n\n"
-            f"Контакт:\n"
-            f"{contact.last_name} {contact.first_name} {contact.middle_name}\n"
-            f"{contact.phone}\n"
-            f"{contact.city}, {contact.street}, {contact.house} {contact.building} {contact.structure}, кв. {contact.apartment}\n\n"
-            + "\n".join(lines)
-        )
-
-        def _send_emails():
-            # Письмо клиенту
-            send_mail(
-                subject=f"Заказ #{basket.id} принят",
-                message=body,
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                recipient_list=[request.user.email],
-                fail_silently=True,
-            )
-
-            # Письмо админу (исполнителю заказа)
-            send_mail(
-                subject=f"Новый заказ #{basket.id}",
-                message=body,
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                recipient_list=[settings.ADMIN_EMAIL],
-                fail_silently=True,
-            )
-
-        transaction.on_commit(_send_emails)
+        order_id = basket.id
+        transaction.on_commit(lambda: send_order_emails.delay(order_id))
 
         return Response(OrderSerializer(basket).data, status=200)
 
@@ -181,7 +145,6 @@ class OrderListView(generics.ListAPIView):
     """
     История заказов клиента:
     GET /api/orders/
-
     Возвращаем всё, кроме корзины (basket).
     """
     serializer_class = OrderSerializer
@@ -197,7 +160,10 @@ class OrderListView(generics.ListAPIView):
 
 
 class OrderDetailView(generics.RetrieveAPIView):
-    """Детали заказа клиента: GET /api/orders/<id>/"""
+    """
+    Детали заказа клиента:
+    GET /api/orders/<id>/
+    """
     serializer_class = OrderSerializer
     permission_classes = [IsBuyer]
 
@@ -213,7 +179,6 @@ class SupplierOrdersView(generics.ListAPIView):
     """
     Заказы поставщика:
     GET /api/orders/supplier/
-
     Поставщик видит только те заказы, где есть его позиции прайса.
     """
     serializer_class = OrderSerializer
@@ -248,7 +213,6 @@ class AdminOnly(permissions.BasePermission):
 class OrderStatusUpdateView(APIView):
     """
     PATCH /api/orders/<id>/status/ {"status": "sent"}
-
     Изменение статуса заказа.
     """
     permission_classes = [AdminOnly]

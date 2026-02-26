@@ -5,7 +5,6 @@ from django.db import models
 class User(AbstractUser):
     """
     Кастомный пользователь проекта.
-
     role:
       - buyer    (клиент/покупатель)
       - supplier (поставщик)

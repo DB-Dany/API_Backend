@@ -5,3 +5,17 @@ PyYAML>=6.0
 python-dotenv>=1.0
 django-rest-passwordreset>=1.4.1
 psycopg[binary]>=3.1,<4.0
+
+# async tasks
+celery>=5.4
+redis>=5.0
+
+# redis cache
+django-redis>=5.4
+django-cachalot>=2.6
+
+# OpenAPI / Swagger
+drf-spectacular>=0.28
+
+# tests / coverage
+coverage>=7.6

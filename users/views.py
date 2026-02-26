@@ -1,6 +1,5 @@
-from django.conf import settings
 from django.contrib.auth import get_user_model, authenticate
-from django.core.mail import send_mail
+from django.db import transaction
 
 from rest_framework import generics, permissions, status
 from rest_framework.authtoken.models import Token
@@ -9,6 +8,7 @@ from rest_framework.views import APIView
 
 from .serializers import RegisterSerializer, UserSerializer, ContactSerializer
 from .models import Contact
+from .tasks import send_registration_email
 
 User = get_user_model()
 
@@ -26,13 +26,7 @@ class RegisterView(generics.CreateAPIView):
     def perform_create(self, serializer):
         user = serializer.save()
 
-        send_mail(
-            subject="Регистрация в сервисе закупок",
-            message="Вы успешно зарегистрировались в сервисе.",
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[user.email],
-            fail_silently=True,  # в учебном проекте лучше не падать из-за почты
-        )
+        transaction.on_commit(lambda: send_registration_email.delay(user.id))
 
 
 class LoginView(APIView):
@@ -89,7 +83,6 @@ class MeView(generics.RetrieveAPIView):
 class ContactListCreateView(generics.ListCreateAPIView):
     """
     Контакты (адреса доставки):
-
     GET  /api/user/contacts  - список контактов текущего пользователя
     POST /api/user/contacts  - добавление нового контакта
     """

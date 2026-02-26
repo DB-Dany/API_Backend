@@ -13,6 +13,10 @@ class Command(BaseCommand):
 
     Пример запуска:
     python manage.py import_yaml shop1.yaml --supplier_email supplier@example.com
+
+    Зачем нужна:
+    - быстро загрузить каталог в базу без HTTP-запросов
+    - удобно для отладки и наполнения тестовыми данными
     """
     help = "Import goods from YAML file for supplier user"
 
@@ -26,16 +30,22 @@ class Command(BaseCommand):
         yaml_path = options["yaml_path"]
         email = options["supplier_email"]
 
+        # 1) Получаем пользователя поставщика
         supplier = User.objects.get(email=email)
 
+        # 2) Читаем YAML файл с диска (в отличие от API-метода, который принимает файл из запроса)
         with open(yaml_path, "r", encoding="utf-8") as f:
             data = yaml.safe_load(f)
 
+        # 3) Импортируем данные в БД
         shop, stats = import_from_yaml_data(data=data, supplier_user=supplier, with_stats=True)
 
+        # 4) Печатаем статистику импорта
         self.stdout.write(self.style.SUCCESS(
             f"Imported for shop: {shop.name}. "
-            f"Goods: {stats['products_loaded']}, "
-            f"Infos: {stats['product_infos_loaded']}, "
-            f"Params: {stats['parameters_loaded']}"
+            f"Goods: {stats['goods_seen']}, "
+            f"Created: {stats['product_infos_created']}, "
+            f"Updated: {stats['product_infos_updated']}, "
+            f"Disabled: {stats['product_infos_disabled']}, "
+            f"Params: {stats['parameters_written']}"
         ))

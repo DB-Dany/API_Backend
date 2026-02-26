@@ -2,6 +2,7 @@ from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
 from .models import Contact
+from shop.models import Shop
 
 User = get_user_model()
 
@@ -29,18 +30,26 @@ class RegisterSerializer(serializers.ModelSerializer):
         user.set_password(password)
         user.is_active = True
         user.save()
+
+        if user.role == "supplier":
+            Shop.objects.get_or_create(user=user, defaults={"name": user.email})
+
         return user
 
 
 class UserSerializer(serializers.ModelSerializer):
-    """Сериализатор профиля пользователя."""
+    """
+    Сериализатор профиля пользователя
+    """
     class Meta:
         model = User
         fields = ("id", "username", "email", "first_name", "last_name", "role")
 
 
 class ContactSerializer(serializers.ModelSerializer):
-    """Сериализатор адреса/контакта доставки."""
+    """
+    Сериализатор адреса/контакта доставки
+    """
     class Meta:
         model = Contact
         fields = (

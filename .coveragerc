@@ -1,0 +1,16 @@
+[run]
+branch = True
+source =
+    users
+    shop
+    orders
+    config
+
+[report]
+omit =
+    */migrations/*
+    */__pycache__/*
+    manage.py
+
+show_missing = True
+skip_covered = False
