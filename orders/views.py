@@ -39,8 +39,8 @@ class BasketView(APIView):
     """
     Корзина клиента.
 
-    GET  /api/orders/basket  - получить текущую корзину
-    POST /api/orders/basket  - добавить товар { "product_info": id, "quantity": N }
+    GET  /api/orders/basket/  - получить текущую корзину
+    POST /api/orders/basket/  - добавить товар { "product_info": id, "quantity": N }
     """
     permission_classes = [IsBuyer]
 
@@ -64,22 +64,20 @@ class BasketView(APIView):
         if quantity <= 0:
             return Response({"error": "quantity must be positive"}, status=400)
 
+        # Получаем позицию прайса (товар у конкретного магазина)
         try:
             info = ProductInfo.objects.select_related("shop", "product").get(id=product_info_id)
         except ProductInfo.DoesNotExist:
             return Response({"error": "product_info not found"}, status=404)
 
+        # Если магазин временно не принимает заказы — не даём добавить в корзину
         if not info.shop.is_active:
             return Response({"error": "supplier is not accepting orders"}, status=400)
 
-        # Добавляем позицию в корзину
-        item, created = OrderItem.objects.get_or_create(
-            order=basket,
-            product_info=info,
-            defaults={"quantity": quantity},
-        )
+        # Сначала ищем позицию в корзине, не создавая её
+        item = OrderItem.objects.filter(order=basket, product_info=info).first()
 
-        if not created:
+        if item:
             new_qty = item.quantity + quantity
             if info.quantity < new_qty:
                 return Response({"error": "not enough quantity"}, status=400)
@@ -88,6 +86,7 @@ class BasketView(APIView):
         else:
             if info.quantity < quantity:
                 return Response({"error": "not enough quantity"}, status=400)
+            OrderItem.objects.create(order=basket, product_info=info, quantity=quantity)
 
         return Response(OrderSerializer(basket).data, status=200)
 
@@ -95,7 +94,7 @@ class BasketView(APIView):
 class BasketItemDeleteView(APIView):
     """
     Удаление позиции из корзины:
-    DELETE /api/orders/basket/items/<item_id>
+    DELETE /api/orders/basket/items/<item_id>/
     """
     permission_classes = [IsBuyer]
 
@@ -110,7 +109,7 @@ class BasketItemDeleteView(APIView):
 class OrderConfirmView(APIView):
     """
     Подтверждение заказа:
-    POST /api/orders/confirm  { "contact_id": 1 }
+    POST /api/orders/confirm/  { "contact_id": 1 }
     """
     permission_classes = [IsBuyer]
 
@@ -118,10 +117,7 @@ class OrderConfirmView(APIView):
     def post(self, request):
         basket = get_or_create_basket(request.user)
 
-        basket_items = list(
-            basket.items.select_related("product_info__product", "product_info__shop")
-        )
-        if not basket_items:
+        if not basket.items.exists():
             return Response({"error": "basket is empty"}, status=400)
 
         contact_id = request.data.get("contact_id")
@@ -135,54 +131,18 @@ class OrderConfirmView(APIView):
         except Contact.DoesNotExist:
             return Response({"error": "contact not found"}, status=404)
 
-        info_ids = [it.product_info_id for it in basket_items]
-        infos = (
-            ProductInfo.objects
-            .select_for_update()
-            .select_related("shop", "product")
-            .filter(id__in=info_ids)
-        )
-        info_map = {i.id: i for i in infos}
-
-        problems = []
-        for it in basket_items:
-            info = info_map.get(it.product_info_id)
-            if not info:
-                problems.append({"product_info": it.product_info_id, "error": "product_info not found"})
-                continue
-            if not info.shop.is_active:
-                problems.append({"product_info": info.id, "error": "supplier is not accepting orders"})
-                continue
-            if info.quantity < it.quantity:
-                problems.append({
-                    "product_info": info.id,
-                    "error": "not enough quantity",
-                    "requested": it.quantity,
-                    "available": info.quantity,
-                })
-
-        if problems:
-            return Response({"error": "order cannot be confirmed", "details": problems}, status=400)
-
-        # Списываем остатки
-        for it in basket_items:
-            info = info_map[it.product_info_id]
-            info.quantity -= it.quantity
-            info.save(update_fields=["quantity"])
-
         # Сохраняем контакт и переводим в статус подтверждён
         basket.contact = contact
         basket.status = Order.STATUS_CONFIRMED
         basket.save(update_fields=["contact", "status"])
 
-        # Формируем тело письма
+        # Формируем тело письма: список позиций заказа
         lines = []
-        for it in basket_items:
-            info = info_map[it.product_info_id]
+        for it in basket.items.select_related("product_info__product", "product_info__shop"):
             lines.append(
-                f"- {info.product.name} | {info.shop.name} | {it.quantity} x {info.price} = {it.total}"
+                f"- {it.product_info.product.name} | {it.product_info.shop.name} | "
+                f"{it.quantity} x {it.product_info.price} = {it.total}"
             )
-
         body = (
             f"Заказ #{basket.id}\n"
             f"Сумма: {basket.total_sum}\n\n"
@@ -194,7 +154,7 @@ class OrderConfirmView(APIView):
         )
 
         def _send_emails():
-            # Клиенту
+            # Письмо клиенту
             send_mail(
                 subject=f"Заказ #{basket.id} принят",
                 message=body,
@@ -202,7 +162,8 @@ class OrderConfirmView(APIView):
                 recipient_list=[request.user.email],
                 fail_silently=True,
             )
-            # Админу
+
+            # Письмо админу (исполнителю заказа)
             send_mail(
                 subject=f"Новый заказ #{basket.id}",
                 message=body,
@@ -219,7 +180,9 @@ class OrderConfirmView(APIView):
 class OrderListView(generics.ListAPIView):
     """
     История заказов клиента:
-    GET /api/orders
+    GET /api/orders/
+
+    Возвращаем всё, кроме корзины (basket).
     """
     serializer_class = OrderSerializer
     permission_classes = [IsBuyer]
@@ -234,7 +197,7 @@ class OrderListView(generics.ListAPIView):
 
 
 class OrderDetailView(generics.RetrieveAPIView):
-    """Детали заказа клиента: GET /api/orders/<id>"""
+    """Детали заказа клиента: GET /api/orders/<id>/"""
     serializer_class = OrderSerializer
     permission_classes = [IsBuyer]
 
@@ -249,7 +212,8 @@ class OrderDetailView(generics.RetrieveAPIView):
 class SupplierOrdersView(generics.ListAPIView):
     """
     Заказы поставщика:
-    GET /api/orders/supplier
+    GET /api/orders/supplier/
+
     Поставщик видит только те заказы, где есть его позиции прайса.
     """
     serializer_class = OrderSerializer
@@ -269,6 +233,7 @@ class SupplierOrdersView(generics.ListAPIView):
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
+        # Передаём shop_id в сериализатор, чтобы он отдал только позиции этого магазина
         ctx["shop_id"] = self.request.user.shop.id
         return ctx
 
@@ -282,7 +247,8 @@ class AdminOnly(permissions.BasePermission):
 
 class OrderStatusUpdateView(APIView):
     """
-    PATCH /api/orders/<id>/status {"status": "sent"}
+    PATCH /api/orders/<id>/status/ {"status": "sent"}
+
     Изменение статуса заказа.
     """
     permission_classes = [AdminOnly]
